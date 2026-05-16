@@ -1,0 +1,85 @@
+[project]
+name = "sophist"
+version = "0.2.0"
+description = "Local conversation analysis: transcribe, diarize, and analyze any audio source from a configurable viewpoint. Windows + NVIDIA only."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "coder999999999" }]
+keywords = ["transcription", "diarization", "fallacy", "whisper", "ollama", "debate", "wasapi", "loopback"]
+
+dependencies = [
+    # Core
+    "pyyaml>=6.0",
+    "structlog>=24.1.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.7.0",
+    "click>=8.1.0",
+    "rich>=13.7.0",
+    "numpy>=1.26.0",
+    "scipy>=1.13.0",
+    "soundfile>=0.12.1",
+    # VAD
+    "silero-vad>=5.1.0",
+    # Web server
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "websockets>=13.0",
+    # ML stack — CUDA build of torch is selected via the index URL below
+    "torch>=2.2.0",
+    "torchaudio>=2.2.0",
+    "faster-whisper>=1.0.0",
+    "pyannote.audio>=3.3.0,<4.0.0",
+    # WASAPI loopback capture
+    "PyAudioWPatch>=0.2.12.7",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "mypy>=1.10",
+    "ruff>=0.5.0",
+    "types-PyYAML",
+]
+
+[project.scripts]
+sophist = "sophist.cli:main"
+
+# Use the CUDA wheels for torch. Adjust cu124 to match your CUDA toolkit.
+[tool.uv.sources]
+torch = { index = "pytorch-cu124" }
+torchaudio = { index = "pytorch-cu124" }
+
+[[tool.uv.index]]
+name = "pytorch-cu124"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sophist"]
+artifacts = ["web/static/**"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "SIM"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+disallow_untyped_defs = true
+mypy_path = "src"
+packages = ["sophist"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

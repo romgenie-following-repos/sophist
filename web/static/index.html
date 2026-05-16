@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sophist</title>
+  <link rel="stylesheet" href="/css/main.css?v=3" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">◈</span>
+      <span class="brand-name">Sophist</span>
+    </div>
+    <div class="controls">
+      <button id="btn-persona" class="control" title="Edit persona">
+        <span class="icon">⚙</span><span>Persona:</span>
+        <span id="persona-indicator" class="persona-indicator">neutral</span>
+      </button>
+      <button id="btn-audio" class="control" title="Audio source">
+        <span class="icon">🎙</span><span id="audio-label">Default</span>
+      </button>
+      <label class="control toggle">
+        <input type="checkbox" id="strict-toggle" />
+        <span>Strict</span>
+      </label>
+      <button id="btn-steelman" class="control" title="Show steelman of the other side">
+        <span class="icon">⚖</span><span>Steelman</span>
+      </button>
+      <label class="control toggle" title="Soft chime when bs_meter flags 'high'">
+        <input type="checkbox" id="chime-toggle" />
+        <span>Chime</span>
+      </label>
+      <button id="btn-pause" class="control" title="Start / stop capture">
+        <span class="icon">▶</span><span id="pause-label">Start</span>
+      </button>
+      <div class="status" id="status">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="status-text">Connecting…</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Synthesis card lives OUTSIDE the stream so its position:sticky doesn't
+       interact with the stream's flex layout (which caused the top of the
+       card to clip behind the topbar on scroll-up). -->
+  <aside id="synthesis-card" class="synthesis-card" hidden>
+    <header class="synthesis-header">
+      <span class="synthesis-label">Conversation snapshot</span>
+      <span class="synthesis-meta">
+        <span id="synthesis-state" class="synthesis-state"></span>
+        <span id="synthesis-time" class="synthesis-time"></span>
+      </span>
+    </header>
+    <p id="synthesis-narrative" class="synthesis-narrative"></p>
+    <div id="synthesis-move" class="synthesis-move" hidden>
+      <span class="synthesis-move-label">Suggested move</span>
+      <span id="synthesis-move-text" class="synthesis-move-text"></span>
+      <button id="synthesis-move-copy" class="synthesis-move-copy" title="Copy">⧉</button>
+    </div>
+  </aside>
+
+  <main id="stream" class="stream">
+    <div class="empty-state">
+      <h1>Waiting for the conversation to start.</h1>
+      <p>Set your persona and pick an audio source. Utterances will appear here as people speak.</p>
+    </div>
+  </main>
+
+  <!-- Dev console activator (pill, bottom-right) -->
+  <button id="devconsole-pill" class="devconsole-pill" title="Open dev console (Ctrl+`)">⌥ console</button>
+
+  <!-- Dev console panel — slides up from bottom -->
+  <aside id="devconsole" class="devconsole" aria-hidden="true">
+    <header class="devconsole-header">
+      <nav class="devconsole-tabs" role="tablist">
+        <button class="devconsole-tab active" data-tab="pipeline" role="tab">Pipeline</button>
+        <button class="devconsole-tab" data-tab="speakers" role="tab">Speakers</button>
+        <button class="devconsole-tab" data-tab="llm" role="tab">LLM</button>
+        <button class="devconsole-tab" data-tab="logs" role="tab">Logs</button>
+        <button class="devconsole-tab" data-tab="config" role="tab">Config</button>
+      </nav>
+      <div class="devconsole-controls">
+        <span class="devconsole-hint">Ctrl+` toggles · Esc closes</span>
+        <button class="devconsole-close" id="devconsole-close" title="Close (Esc)">✕</button>
+      </div>
+    </header>
+    <div class="devconsole-body">
+      <section class="devconsole-pane active" data-pane="pipeline">
+        <p class="devconsole-empty">Pipeline metrics — populated when 5f lands.</p>
+      </section>
+      <section class="devconsole-pane" data-pane="speakers">
+        <p class="devconsole-empty">Speaker registry — populated when 5d lands.</p>
+      </section>
+      <section class="devconsole-pane" data-pane="llm">
+        <p class="devconsole-empty">Recent LLM calls — populated when 5e lands.</p>
+      </section>
+      <section class="devconsole-pane" data-pane="logs">
+        <p class="devconsole-empty">Log stream — populated when 5c lands.</p>
+      </section>
+      <section class="devconsole-pane" data-pane="config">
+        <p class="devconsole-empty">Active config — populated when 5b lands.</p>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Persona editor modal -->
+  <div id="persona-modal" class="modal" hidden>
+    <div class="modal-content">
+      <header class="modal-header">
+        <h2>Persona</h2>
+        <button class="modal-close" id="persona-close">✕</button>
+      </header>
+      <p class="modal-help">
+        Plain text describing the viewpoint Sophist should argue from.
+        Blank = neutral fallacy callouts with no side.
+      </p>
+      <textarea id="persona-text" rows="8" placeholder="e.g. Argue from a fiscal conservative perspective. Prioritize debt and unintended consequences of regulation."></textarea>
+
+      <div class="preset-row">
+        <span class="preset-label">Presets:</span>
+        <div id="preset-buttons" class="preset-buttons"></div>
+      </div>
+
+      <div class="modal-actions">
+        <input id="save-name" type="text" placeholder="Save as… (optional name)" />
+        <button id="persona-save" class="btn btn-primary">Apply</button>
+      </div>
+
+      <div class="saved-row" id="saved-row" hidden>
+        <span class="saved-label">Saved:</span>
+        <div id="saved-buttons" class="saved-buttons"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

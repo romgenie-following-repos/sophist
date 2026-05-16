@@ -1,0 +1,219 @@
+# Built-in fallacy patterns for Sophist.
+#
+# Format:
+#   <fallacy_id>:
+#     name: human-readable name
+#     description: one-line explanation
+#     confidence: low | medium | high
+#       # high   = emit directly without LLM verification
+#       # medium = candidate; LLM confirms before emitting
+#       # low    = LLM-only hint; the pattern alone is not enough
+#     patterns:
+#       - regex (Python re syntax, applied with re.IGNORECASE)
+#     examples:
+#       - "example phrase that should trigger this"
+#
+# Patterns are matched against single transcript lines (one utterance per
+# speaker). Add your own patterns in config/patterns.yaml; entries with the
+# same id override these.
+
+ad_hominem:
+  name: "Ad hominem"
+  description: "Attacking the person rather than their argument."
+  confidence: medium
+  patterns:
+    - "\\byou'?re (just |such |nothing but )?(a|an)\\s+\\w+"
+    - "\\btypical \\w+ (thinking|behavior|response|talking point)"
+    - "\\bof course (you|he|she|they)'?d say that\\b"
+    - "\\bcoming from someone who\\b"
+    - "\\bwhat would you know about\\b"
+  examples:
+    - "You're just a contrarian."
+    - "Typical liberal thinking."
+    - "Coming from someone who has never run a business."
+
+strawman:
+  name: "Strawman"
+  description: "Misrepresenting an opponent's position to make it easier to attack."
+  confidence: medium
+  patterns:
+    - "\\bso (you'?re|you are) saying\\b"
+    - "\\bwhat you'?re really saying\\b"
+    - "\\bin other words,?\\s+you\\b"
+    - "\\bso basically (you|your point)\\b"
+    - "\\byou (just |basically )?want to\\b"
+  examples:
+    - "So you're saying we should just give up?"
+    - "In other words, you don't care about safety."
+
+slippery_slope:
+  name: "Slippery slope"
+  description: "Claiming one event must lead to extreme consequences without justification."
+  confidence: high
+  patterns:
+    - "\\bnext thing you know\\b"
+    - "\\bwhere does it end\\b"
+    - "\\bbefore (you know it|long)\\b"
+    - "\\bif we allow .{1,40} (then|soon|next)\\b"
+    - "\\bfirst .{1,30}\\W+then .{1,30}\\W+(and then|next)\\b"
+  examples:
+    - "If we allow this, next thing you know they'll ban everything."
+
+false_dichotomy:
+  name: "False dichotomy"
+  description: "Presenting two options as the only possibilities when more exist."
+  confidence: low
+  patterns:
+    - "\\beither .{2,40} or .{2,40}\\b"
+    - "\\byou'?re (either |)(with|for) (us|me) or\\b"
+    - "\\b(only|just) two (options|choices)\\b"
+    - "\\bthere'?s no (other|middle) (way|option|ground)\\b"
+  examples:
+    - "Either you support this fully or you're against progress."
+
+appeal_to_popularity:
+  name: "Appeal to popularity (bandwagon)"
+  description: "Claiming something is true or right because many people believe it."
+  confidence: medium
+  patterns:
+    - "\\beveryone (knows|thinks|agrees|believes)\\b"
+    - "\\bno one (really |actually |seriously )?(thinks|believes)\\b"
+    - "\\bcommon sense\\b"
+    - "\\bmost people (agree|think|know|believe)\\b"
+    - "\\bnobody (in their right mind|seriously) (thinks|believes)\\b"
+  examples:
+    - "Everyone knows the system is rigged."
+    - "Most people agree we should do this."
+
+appeal_to_authority:
+  name: "Appeal to authority"
+  description: "Citing authority without evidence the authority is relevant or reliable."
+  confidence: low
+  patterns:
+    - "\\bstudies show\\b"
+    - "\\bscientists (say|agree|have proven)\\b"
+    - "\\bexperts (say|agree|claim|believe)\\b"
+    - "\\b(I read|I saw|I heard) (somewhere|that)\\b"
+    - "\\btrust the (science|experts)\\b"
+  examples:
+    - "Studies show this approach works."
+    - "Experts agree we need to act now."
+
+anecdotal:
+  name: "Anecdotal evidence"
+  description: "Using a personal story as a substitute for systematic evidence."
+  confidence: medium
+  patterns:
+    - "\\bI know (a guy|someone|a person) who\\b"
+    - "\\bmy (friend|cousin|uncle|aunt|brother|sister|coworker)\\b"
+    - "\\bhappened to me (once|before)\\b"
+    - "\\bin my experience\\b"
+  examples:
+    - "I know a guy who lost his job because of this."
+
+no_true_scotsman:
+  name: "No true Scotsman"
+  description: "Defending a generalization by redefining the group to exclude counterexamples."
+  confidence: high
+  patterns:
+    - "\\bno (real|true) \\w+ would\\b"
+    - "\\bthat'?s not (real|true) \\w+\\b"
+    - "\\ba real \\w+ doesn'?t\\b"
+  examples:
+    - "No true conservative would support that."
+
+whataboutism:
+  name: "Whataboutism"
+  description: "Deflecting criticism by pointing to alleged wrongdoing by the other side."
+  confidence: low
+  patterns:
+    - "\\bwhat about\\b"
+    - "\\bbut (you|they) also\\b"
+    - "\\band yet\\b"
+    - "\\bwhy aren'?t we talking about\\b"
+  examples:
+    - "What about when they did the same thing?"
+
+tu_quoque:
+  name: "Tu quoque (you also)"
+  description: "Dismissing a position because the speaker doesn't practice it."
+  confidence: high
+  patterns:
+    - "\\byou do(n'?t| not) (even )?\\w+ yourself\\b"
+    - "\\blook who'?s talking\\b"
+    - "\\bpot calling the kettle\\b"
+    - "\\bpracticing what you preach\\b"
+  examples:
+    - "Look who's talking — you do the same thing."
+
+appeal_to_emotion:
+  name: "Appeal to emotion"
+  description: "Substituting emotional manipulation for a substantive argument."
+  confidence: low
+  patterns:
+    - "\\b(think|imagine) of the children\\b"
+    - "\\bhow would you feel if\\b"
+    - "\\bdon'?t you care about\\b"
+    - "\\bhave (a|some) heart\\b"
+  examples:
+    - "Think of the children!"
+
+begging_the_question:
+  name: "Begging the question"
+  description: "Assuming the conclusion in the premise."
+  confidence: low
+  patterns:
+    - "\\bobviously\\b"
+    - "\\bclearly\\b"
+    - "\\bit'?s self-evident\\b"
+    - "\\bany reasonable person\\b"
+  examples:
+    - "Any reasonable person would see this is wrong."
+
+red_herring:
+  name: "Red herring"
+  description: "Introducing irrelevant material to distract from the actual argument."
+  confidence: low
+  patterns:
+    - "\\bthe real (issue|question|problem) (is|here)\\b"
+    - "\\bbut more importantly\\b"
+    - "\\blet'?s not forget\\b"
+  examples:
+    - "But the real issue here is something else entirely."
+
+# --- Fact-check flags (not fallacies — claims that need verification) ---
+
+fact_claim:
+  name: "⚑ Check claim"
+  description: "A specific factual claim that should be verified."
+  confidence: medium
+  patterns:
+    # Statistics and numbers
+    - "\\b\\d{1,3}\\s*(%|percent)\\b"
+    - "\\b(millions?|billions?|thousands?) of (people|dollars|lives)\\b"
+    - "\\b(studies|research|data|polls?) (show|say|indicate|prove|suggest)\\b"
+    - "\\bstatistically\\b"
+    # Sourcing claims
+    - "\\baccording to\\b"
+    - "\\bit('?s| has) been (proven|shown|demonstrated|established)\\b"
+    - "\\bscientifically (proven|established)\\b"
+    # Absolute factual claims
+    - "\\b(highest|lowest|most|least|worst|best) (in|of) (history|all time|the world)\\b"
+    - "\\b(never|always) (been|happened|worked|in history)\\b"
+    - "\\bat an? all[- ]time (high|low)\\b"
+    - "\\b(crime|inflation|unemployment|poverty) (is|has|are) (up|down|rising|falling|skyrocketing)\\b"
+  examples:
+    - "80% of people agree with this."
+    - "Studies show that crime is at an all-time high."
+    - "According to experts, the economy has never been worse."
+
+straw_personification:
+  name: "Straw personification"
+  description: "Attributing extreme views to an unnamed group to discredit an argument."
+  confidence: low
+  patterns:
+    - "\\b(those|these) people (think|believe|want|say)\\b"
+    - "\\bthe (left|right|libs|conservatives) (want|think|believe|say|are trying)\\b"
+    - "\\b(they|them|their) agenda\\b"
+  examples:
+    - "Those people think the government should control everything."

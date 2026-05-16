@@ -1,0 +1,1070 @@
+/* Sophist UI — dark, restrained, terminal-adjacent. */
+
+:root {
+  --bg: #0f1115;
+  --bg-elev: #161922;
+  --bg-card: #1a1e29;
+  --bg-card-hover: #1f2430;
+  --border: #262b38;
+  --text: #e8eaef;
+  --text-dim: #9aa0ac;
+  --text-faint: #5e6472;
+  --accent: #c9a76d;   /* warm gold, low-saturation */
+  --accent-dim: #8a7349;
+  --warn: #d97757;     /* fallacy hits */
+  --counter: #6ba3d6;  /* counter-arguments */
+  --talk: #8ec07c;     /* talking points */
+  --concession: #b48ead; /* concessions */
+  --shadow: 0 1px 0 rgba(255,255,255,0.02), 0 8px 24px rgba(0,0,0,0.4);
+  --mono: "JetBrains Mono", "SF Mono", "Menlo", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Top bar */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.brand-mark {
+  color: var(--accent);
+  font-size: 18px;
+}
+
+.brand-name {
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+  white-space: nowrap;       /* keep button text on one line so the topbar
+                                stays a fixed height; long device names in
+                                #audio-label were wrapping vertically and
+                                blowing out the topbar past the synthesis
+                                card's sticky offset. */
+  flex-shrink: 0;            /* don't let the flex layout squeeze a button
+                                narrower than its contents, which is what
+                                forced the wrap in the first place. */
+}
+.control:hover { background: var(--bg-card-hover); border-color: var(--text-faint); }
+.control .icon { color: var(--text-dim); font-size: 14px; }
+
+.persona-indicator {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-faint);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.persona-indicator.active { color: var(--accent); }
+.persona-indicator.strict { color: var(--warn); }
+
+.toggle {
+  cursor: pointer;
+  user-select: none;
+}
+.toggle input { margin-right: 4px; accent-color: var(--accent); }
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 12px;
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.status-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--text-faint);
+}
+.status-dot.live { background: var(--talk); box-shadow: 0 0 8px var(--talk); }
+.status-dot.paused { background: var(--accent); }
+.status-dot.error { background: var(--warn); }
+
+/* Note: the floating scoreboard panel and the top-of-page speaker chip
+   bar have both been removed. Per-speaker stats (utterances, fallacies,
+   avg heat, dominant tone) and speaker renaming both live in the dev
+   console's Speakers tab — see .devconsole-table styles below. */
+
+/* Speaker avatars — colored circle with the initial. Replaces the
+   "Speaker_L"-style text labels with something scannable at a glance.
+   Color is hashed deterministically from the stable label so the same
+   speaker always gets the same color (and so the same letter in two
+   different colors reads as two different people). */
+.speaker-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  border-radius: 50%;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0;
+  background: var(--avatar-bg, #555);
+  color: #0f1115;   /* dark text on the colored bg for max contrast */
+  cursor: help;
+  user-select: none;
+}
+/* Two-char labels (Speaker_26+) need a smaller font to fit. */
+.speaker-avatar[data-len="2"] { font-size: 9px; letter-spacing: -0.5px; }
+
+/* Conversation synthesis card — pinned just below the topbar. Lives
+   OUTSIDE the stream's flex container (sticky-inside-flex has buggy
+   browser behavior that clipped the card's top edge on scroll-up).
+   `top: 64px` clears the sticky topbar (which renders ~57px tall:
+   24px padding + ~31.5px control row + 1px border, with sub-pixel
+   rounding that nudges it to 57–58px on some DPI/zoom combos) and
+   leaves a small deliberate gap below it. The gold gradient sits ON
+   TOP of an opaque --bg-card layer so the cards scrolling beneath
+   don't bleed through. */
+.synthesis-card {
+  position: sticky;
+  top: 64px;
+  z-index: 5;
+  max-width: 840px;       /* matches .stream content width for visual alignment */
+  margin: 12px auto 8px;
+  background:
+    linear-gradient(180deg, rgba(201, 167, 109, 0.08), rgba(201, 167, 109, 0.03)),
+    var(--bg-card);
+  border: 1px solid rgba(201, 167, 109, 0.35);
+  border-radius: 10px;
+  padding: 14px 18px;
+  box-shadow: 0 6px 24px -10px rgba(0, 0, 0, 0.5);
+}
+.synthesis-card[hidden] { display: none; }
+.synthesis-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.synthesis-label {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+.synthesis-meta { display: inline-flex; gap: 12px; align-items: center; }
+.synthesis-state {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-dim);
+}
+.synthesis-state.state-winning  { color: var(--talk);       border: 1px solid rgba(142, 192, 124, 0.4); }
+.synthesis-state.state-losing   { color: var(--warn);       border: 1px solid rgba(217, 119, 87, 0.4); }
+.synthesis-state.state-neutral  { color: var(--counter);    border: 1px solid rgba(107, 163, 214, 0.4); }
+.synthesis-state.state-n\/a     { display: none; }
+.synthesis-time { color: var(--text-faint); font-size: 11px; }
+.synthesis-narrative {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  margin: 0;
+}
+.synthesis-move {
+  margin-top: 10px;
+  padding: 8px 32px 8px 12px;
+  background: rgba(201, 167, 109, 0.08);
+  border-left: 2px solid var(--accent);
+  border-radius: 0 4px 4px 0;
+  font-size: 13px;
+  position: relative;
+}
+.synthesis-move[hidden] { display: none; }
+.synthesis-move-label {
+  display: block;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+.synthesis-move-text { color: var(--text); }
+.synthesis-move-copy {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s;
+}
+.synthesis-move-copy:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+/* Stream */
+.stream {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 20px 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 80px 20px;
+  color: var(--text-dim);
+}
+.empty-state h1 {
+  font-family: var(--mono);
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--text);
+  margin: 0 0 8px;
+}
+.empty-state p { margin: 0; font-size: 14px; }
+
+/* Utterance card */
+.utterance {
+  position: relative;          /* anchor for the .card-analyze button */
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  box-shadow: var(--shadow);
+  transition: border-color 0.12s, box-shadow 0.18s;
+}
+
+/* Manual analyze button — top-right of each card. Visible by default,
+   hidden once analysis has arrived (.has-analysis) or while a call is
+   in flight (.analyzing). Lets the user kick off analysis for cards
+   that didn't get one (turn skipped, rate-limited, overloaded, etc.). */
+.card-analyze {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, color 0.12s, border-color 0.12s, background 0.12s;
+}
+.utterance:hover .card-analyze { opacity: 1; }
+.card-analyze:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(201, 167, 109, 0.08);
+}
+.card-analyze:disabled { cursor: wait; opacity: 0.6; }
+.utterance.analyzing .card-analyze,
+.utterance.has-analysis .card-analyze { display: none; }
+.utterance:hover { border-color: var(--text-faint); }
+
+/* Card mood accent — a colored left edge that reflects the dominant
+   emotional signal in the utterance's metadata. Lets the eye scan a feed
+   for "where's the conflict?" at a glance. Priority is computed in JS:
+   alarm (bs:high OR heat:3) > warn (medium tension) > sneer (dismissive)
+   > curious (questioning) > warm (agreement/joking). */
+.utterance.mood-alarm,
+.utterance.mood-warn,
+.utterance.mood-sneer,
+.utterance.mood-curious,
+.utterance.mood-warm {
+  border-left-width: 3px;
+  padding-left: 14px;  /* compensate so text alignment stays consistent */
+}
+.utterance.mood-alarm {
+  border-left-color: var(--warn);
+  box-shadow: 0 0 22px -10px rgba(217, 119, 87, 0.75), var(--shadow);
+  animation: alarm-pulse 1.2s ease-out 2;
+}
+@keyframes alarm-pulse {
+  0%, 100% { box-shadow: 0 0 22px -10px rgba(217, 119, 87, 0.75), var(--shadow); }
+  50%      { box-shadow: 0 0 28px -4px rgba(217, 119, 87, 0.95), var(--shadow); }
+}
+
+/* "Analyzing…" shimmer on a card whose analysis hasn't arrived yet. A
+   subtle moving gradient on the indicators row signals work-in-progress.
+   Cleared on either analysis.result or llm.call_skipped. */
+/* Force the indicators row to display while analyzing, even when empty. */
+.utterance.analyzing .indicators:empty {
+  display: inline-block;
+  margin: 0 0 8px;
+}
+.utterance.analyzing .indicators::before {
+  content: "analyzing\2026";  /* "analyzing…" */
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+  background: linear-gradient(90deg,
+    rgba(255, 255, 255, 0.03) 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    rgba(255, 255, 255, 0.03) 100%);
+  background-size: 200% 100%;
+  padding: 2px 8px;
+  border-radius: 3px;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+@keyframes shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+/* The avatar pulses softly while analysis is pending. */
+.utterance.analyzing .speaker-avatar {
+  animation: avatar-pulse 1.4s ease-in-out infinite;
+}
+@keyframes avatar-pulse {
+  0%, 100% { opacity: 1.0; transform: scale(1); }
+  50%      { opacity: 0.7; transform: scale(0.95); }
+}
+.utterance.mood-warn    { border-left-color: var(--warn); }
+.utterance.mood-sneer   { border-left-color: var(--concession); }
+.utterance.mood-curious { border-left-color: var(--counter); }
+.utterance.mood-warm    { border-left-color: var(--talk); }
+
+/* Polygraph: progressive red wash on the card body for behavioral lying
+   tells (hedging, evasion, contradiction). Owns the card background;
+   mood-* owns the left border — different visual channels so they stack
+   without fighting. Visual only — the chime stays reserved for bs_meter
+   fabrication alarms. */
+.utterance.polygraph-1 {
+  background: linear-gradient(90deg,
+    rgba(217, 119, 87, 0.04) 0%,
+    rgba(217, 119, 87, 0.015) 60%,
+    transparent 100%);
+}
+.utterance.polygraph-2 {
+  background: linear-gradient(90deg,
+    rgba(217, 119, 87, 0.10) 0%,
+    rgba(217, 119, 87, 0.04) 70%,
+    transparent 100%);
+}
+.utterance.polygraph-3 {
+  background: linear-gradient(90deg,
+    rgba(217, 119, 87, 0.16) 0%,
+    rgba(217, 119, 87, 0.06) 75%,
+    transparent 100%);
+  box-shadow: 0 0 18px -10px rgba(217, 119, 87, 0.55), var(--shadow);
+}
+/* When mood-alarm and polygraph-3 collide, mood-alarm's glow + pulse
+   own the foreground signal; polygraph keeps its background wash but
+   doesn't add a second glow on top. */
+.utterance.mood-alarm.polygraph-3 {
+  box-shadow: 0 0 22px -10px rgba(217, 119, 87, 0.75), var(--shadow);
+}
+
+/* "🐟 fishy" badge in the indicators row. Reuses the chip layout used
+   by every other indicator, with warn-bucket coloring. Only rendered
+   at polygraph >= 2 (see renderMetadata in app.js). */
+.indicator.polygraph {
+  background: rgba(217, 119, 87, 0.08);
+  border: 1px solid rgba(217, 119, 87, 0.25);
+  padding: 1px 6px;
+}
+.indicator.polygraph .indicator__label,
+.indicator.polygraph .indicator__value { color: var(--warn); }
+.indicator.polygraph.polygraph-3 {
+  border-color: rgba(217, 119, 87, 0.55);
+  background: rgba(217, 119, 87, 0.14);
+}
+
+.utterance-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+/* The mood-accent block above already defines .utterance-header with
+   align-items: center so avatars vertically align with the timestamp.
+   .utterance-speaker is kept as a fallback for any code path that still
+   inserts text speaker labels; the avatar replaces it in normal rendering. */
+.utterance-speaker {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.utterance-ts {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.utterance-text {
+  font-size: 15px;
+  color: var(--text);
+  margin: 0 0 8px;
+}
+
+/* Per-utterance metadata indicators — pill-style chips, monospace, scannable.
+   Label stays muted gray; value carries a semantic color tint; ordinal
+   fields (conf/sinc/heat/bs) get magnitude pips after the value. */
+.indicators {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0 0 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+}
+.indicators:empty { display: none; margin: 0; }
+
+.indicator {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.035);
+  cursor: help;
+  white-space: nowrap;
+}
+.indicator__label {
+  color: var(--text-faint);
+}
+.indicator__value {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+/* Semantic value tints — reused from the card-frame palette. */
+.indicator__value.indicator--talk       { color: var(--talk); }
+.indicator__value.indicator--warn       { color: var(--warn); }
+.indicator__value.indicator--counter    { color: var(--counter); }
+.indicator__value.indicator--concession { color: var(--concession); }
+
+/* Magnitude pips after the value. ● filled / ○ empty — the empty glyph
+   reads naturally faint at the same color. Default to --text-dim; the
+   adjacent-sibling rules below upgrade to the value's semantic color
+   when the value has a bucket class. */
+.indicator__pips {
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  color: var(--text-dim);
+  opacity: 0.85;
+  margin-left: 2px;
+}
+.indicator__value.indicator--talk       + .indicator__pips { color: var(--talk); }
+.indicator__value.indicator--warn       + .indicator__pips { color: var(--warn); }
+.indicator__value.indicator--counter    + .indicator__pips { color: var(--counter); }
+.indicator__value.indicator--concession + .indicator__pips { color: var(--concession); }
+
+/* bs_meter has its own pronounced pill so the warning reads instantly. */
+.indicator.warn {
+  background: rgba(217, 119, 87, 0.10);
+  border: 1px solid rgba(217, 119, 87, 0.35);
+  padding: 1px 6px;  /* compensate for the 1px border */
+}
+.indicator.warn .indicator__label,
+.indicator.warn .indicator__value,
+.indicator.warn .indicator__pips {
+  color: var(--warn);
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: var(--mono);
+  background: rgba(217, 119, 87, 0.1);
+  color: var(--warn);
+  border: 1px solid rgba(217, 119, 87, 0.3);
+  cursor: help;
+}
+.tag.fact-check {
+  background: rgba(107, 163, 214, 0.1);
+  color: var(--counter);
+  border: 1px solid rgba(107, 163, 214, 0.3);
+}
+
+.annotation {
+  position: relative;
+  margin-top: 8px;
+  padding: 8px 36px 8px 12px;  /* right padding leaves room for copy button */
+  border-left: 2px solid;
+  font-size: 13px;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.02);
+  border-radius: 0 4px 4px 0;
+}
+.annotation-copy {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s, border-color 0.12s, color 0.12s;
+}
+.annotation:hover .annotation-copy { opacity: 1; }
+.annotation-copy:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
+.annotation .arrow {
+  display: inline-block;
+  width: 1.2em;
+  color: var(--text-faint);
+  font-family: var(--mono);
+}
+.annotation.counter { border-color: var(--counter); }
+.annotation.counter .arrow { color: var(--counter); }
+.annotation.talking { border-color: var(--talk); }
+.annotation.talking .arrow { color: var(--talk); }
+.annotation.concession { border-color: var(--concession); }
+.annotation.concession .arrow { color: var(--concession); }
+.annotation.followup { border-color: var(--accent); }
+.annotation.followup .arrow { color: var(--accent); }
+
+.tag.tag-clickable {
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.tag.tag-clickable:hover {
+  background: rgba(217, 119, 87, 0.18);
+  border-color: rgba(217, 119, 87, 0.55);
+}
+
+/* Modal */
+.modal[hidden] { display: none !important; }
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.modal-content {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  width: min(640px, 92vw);
+  max-height: 86vh;
+  overflow-y: auto;
+  padding: 20px;
+  box-shadow: var(--shadow);
+}
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.modal-header h2 {
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--accent);
+}
+.modal-close {
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  font-size: 18px;
+  cursor: pointer;
+  padding: 4px 8px;
+  z-index: 10;
+  position: relative;
+}
+.modal-close:hover { color: var(--text); }
+.modal-help {
+  margin: 4px 0 12px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+textarea {
+  width: 100%;
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-family: var(--sans);
+  font-size: 14px;
+  resize: vertical;
+  min-height: 140px;
+}
+textarea:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+
+.preset-row, .saved-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.preset-label, .saved-label {
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.preset-buttons, .saved-buttons {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.preset-btn, .saved-btn {
+  padding: 4px 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-dim);
+  font-family: var(--sans);
+}
+.preset-btn:hover, .saved-btn:hover { color: var(--text); border-color: var(--accent); }
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+input[type="text"] {
+  flex: 1;
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-family: var(--sans);
+}
+input[type="text"]:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+
+.btn {
+  padding: 8px 16px;
+  border-radius: 6px;
+  border: 0;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.btn-primary {
+  background: var(--accent);
+  color: #1a1208;
+}
+.btn-primary:hover { background: #d8b67e; }
+
+/* Dev console — hidden diagnostic panel.
+   Designed per docs/dev-console.md. Always present in the DOM, slides
+   up via transform so the transition is smooth. */
+.devconsole-pill {
+  position: fixed;
+  bottom: 12px;
+  right: 12px;
+  padding: 4px 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  color: var(--text-faint);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+  z-index: 50;
+  opacity: 0.55;
+  transition: opacity 0.12s, color 0.12s;
+}
+.devconsole-pill:hover {
+  opacity: 1;
+  color: var(--text);
+  border-color: var(--text-faint);
+}
+.devconsole-pill.hidden-while-open { opacity: 0; pointer-events: none; }
+
+.devconsole {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 40vh;
+  background: var(--bg-elev);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.4);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  transform: translateY(100%);
+  transition: transform 200ms ease-out;
+}
+.devconsole.open { transform: translateY(0); }
+
+.devconsole-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.devconsole-tabs { display: flex; }
+.devconsole-tab {
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--border);
+  padding: 8px 14px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  transition: background 0.12s, color 0.12s;
+}
+.devconsole-tab:hover {
+  color: var(--text);
+  background: var(--bg-card-hover);
+}
+.devconsole-tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.devconsole-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+}
+.devconsole-hint {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-faint);
+}
+.devconsole-close {
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+.devconsole-close:hover { color: var(--text); }
+
+.devconsole-body {
+  flex: 1;
+  overflow: auto;
+  padding: 12px 16px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+  background: var(--bg);
+}
+.devconsole-pane { display: none; }
+.devconsole-pane.active { display: block; }
+.devconsole-empty {
+  color: var(--text-faint);
+  font-style: italic;
+  margin: 0;
+}
+
+.devconsole-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.devconsole-btn {
+  background: var(--bg-card);
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+.devconsole-btn:hover { color: var(--text); border-color: var(--accent); }
+
+.devconsole-yaml {
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: calc(40vh - 90px);
+}
+
+.devconsole-input {
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  min-width: 200px;
+}
+.devconsole-input:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+
+.devconsole-log {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.4;
+  height: calc(40vh - 100px);
+  overflow-y: auto;
+  overflow-x: auto;
+}
+.devconsole-log-row {
+  white-space: pre;
+  color: var(--text-dim);
+}
+.devconsole-log-row.level-info { color: var(--text); }
+.devconsole-log-row.level-warning { color: var(--accent); }
+.devconsole-log-row.level-error,
+.devconsole-log-row.level-critical { color: var(--warn); }
+.devconsole-log-row.level-debug { color: var(--text-faint); }
+
+.devconsole-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.devconsole-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--text-faint);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 8px;
+}
+.devconsole-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+  vertical-align: middle;
+}
+.devconsole-table .speaker-label { color: var(--accent); }
+.devconsole-table .speaker-bar { color: var(--counter); }
+.devconsole-table .speaker-name {
+  min-width: 140px;
+}
+
+/* Speakers tab — extra columns for utts/falls/heat/tone. The avatar
+   cell sits at the far left; everything else condenses. */
+.devconsole-table-speakers .speaker-avatar-cell {
+  width: 24px;
+  padding-right: 0;
+}
+.devconsole-table-speakers .speaker-avatar-cell .speaker-avatar {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  font-size: 9px;
+}
+.devconsole-table-speakers th,
+.devconsole-table-speakers td {
+  padding: 4px 6px;
+}
+.devconsole-table-speakers .speaker-tone {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.devconsole-llm-list { display: flex; flex-direction: column; gap: 4px; }
+.devconsole-llm-row {
+  padding: 6px 8px;
+  border-left: 2px solid var(--border);
+  background: var(--bg-card);
+  border-radius: 0 4px 4px 0;
+}
+.devconsole-llm-row.status-pending { border-left-color: var(--accent); }
+.devconsole-llm-row.status-finished { border-left-color: var(--talk); }
+.devconsole-llm-row.status-skipped { border-left-color: var(--text-faint); opacity: 0.7; }
+.devconsole-llm-row.status-error { border-left-color: var(--warn); }
+.llm-row-header { display: flex; gap: 8px; align-items: baseline; }
+.llm-ts { color: var(--text-faint); font-size: 11px; }
+.llm-speaker { color: var(--accent); }
+.llm-text { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.llm-row-meta {
+  display: flex;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+.llm-candidates { color: var(--counter); }
+.llm-status { margin-left: auto; }
+.devconsole-btn-inline {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 6px;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+.devconsole-btn-inline:hover { color: var(--text); border-color: var(--accent); }
+
+.modal-wide { width: min(800px, 95vw); }
+
+.devconsole-stages {
+  display: grid;
+  gap: 4px;
+}
+.stage-row {
+  display: grid;
+  grid-template-columns: 100px 220px 1fr 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 4px 8px;
+  background: var(--bg-card);
+  border-left: 2px solid var(--border);
+  border-radius: 0 4px 4px 0;
+}
+.stage-row.stage-high { border-left-color: var(--warn); }
+.stage-row.stage-idle { opacity: 0.6; }
+.stage-name { color: var(--accent); }
+.stage-bar { color: var(--talk); }
+.stage-pct { color: var(--text-dim); }
+.stage-stats { color: var(--text-dim); }
+.stage-info { color: var(--text-faint); font-size: 11px; }
+
+/* Device dropdown */
+#btn-audio { position: relative; }
+.device-dropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 280px;
+  max-height: 240px;
+  overflow-y: auto;
+  z-index: 20;
+  box-shadow: var(--shadow);
+}
+.device-item {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-family: var(--mono);
+  color: var(--text-dim);
+  cursor: pointer;
+  border-bottom: 1px solid var(--border);
+}
+.device-item:last-child { border-bottom: 0; }
+.device-item:hover { background: var(--bg-card-hover); color: var(--text); }
+.device-item.selected { color: var(--text); background: var(--bg-card-hover); }
+.device-item.selected::before { content: "✓ "; color: var(--accent, var(--text)); }
+
+.device-group-header {
+  padding: 6px 12px;
+  font-size: 10px;
+  font-family: var(--mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Mic-source utterances get a subtle left-edge accent so they're visually
+   distinct from the loopback (other parties) cards without recoloring the
+   whole card and clashing with mood/heat indicators. */
+.utterance[data-source="mic"] {
+  border-left: 3px solid var(--accent, #4a9eff);
+  padding-left: 13px;
+}

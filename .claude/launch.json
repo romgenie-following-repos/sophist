@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sophist-running",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": ["-NoProfile", "-Command", "while($true){Start-Sleep -Seconds 60}"],
+      "port": 8765
+    }
+  ]
+}

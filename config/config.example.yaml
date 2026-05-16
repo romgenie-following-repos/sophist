@@ -1,0 +1,221 @@
+# Sophist configuration.
+# Copy this to config.yaml and edit. The Hugging Face token is the only
+# required field; everything else has reasonable defaults for a Windows +
+# NVIDIA RTX setup.
+
+capture:
+  # WASAPI loopback device index. null = whatever your current default
+  # playback device is (usually what you want — captures whatever you hear).
+  # Run `sophist list-devices` to see all available loopback devices.
+  loopback_device_index: null
+
+  # WASAPI input (microphone) device index. null = mic capture disabled —
+  # Sophist will only hear other parties through your speakers. Set this if
+  # you want Sophist to see BOTH sides of the conversation (your own voice
+  # AND the other parties' voices). The mic stream skips diarization and
+  # uses the reserved speaker label below.
+  mic_device_index: null
+
+  # Display name used for your own voice in transcript cards. You can also
+  # rename it at runtime from the speakers tab.
+  mic_display_name: "You"
+
+  sample_rate: 16000
+
+transcription:
+  # faster-whisper model. large-v3 is the right pick on a 24GB GPU; it
+  # gives the best accuracy at ~3GB VRAM and ~10x realtime.
+  # Smaller options: distil-large-v3, medium, small, base, tiny
+  model: "large-v3"
+
+  # English-only mode. Faster + skips spurious foreign-language transcription.
+  english_only: true
+
+  # float16 for CUDA. int8_float16 for slightly faster, slightly less accurate.
+  compute_type: "float16"
+
+  # Seconds of silence to consider an utterance complete.
+  vad_silence_seconds: 0.8
+
+  # Minimum chunk duration before full diarization. pyannote 3.1 needs
+  # several seconds of context to discriminate speakers reliably. 3.0 is
+  # the sweet spot — short enough to keep short utterances flowing, long
+  # enough to keep pyannote's clustering stable. Bump higher for fewer
+  # phantom speakers; lower for more responsive UI (with the embedding
+  # registry catching the residual fragmentation).
+  min_chunk_seconds: 3.0
+
+  # Bypass floor: chunks between this and min_chunk_seconds skip the
+  # diarizer entirely and get attributed via the speaker registry's
+  # recency fallback. Below this floor the chunk is treated as noise and
+  # dropped. Lower this if "yeah" / "right" backchannels are being lost;
+  # raise it if random background noise is sneaking through as utterances.
+  min_bypass_seconds: 0.8
+
+diarization:
+  # REQUIRED. Get a free token at https://huggingface.co/settings/tokens
+  # and accept the model terms at BOTH of these:
+  #   https://huggingface.co/pyannote/speaker-diarization-3.1
+  #   https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM
+  # Sophist loads both — the second one supplies per-segment voice
+  # embeddings for cross-chunk speaker identity matching.
+  hf_token: "YOUR_HUGGINGFACE_TOKEN"
+
+  # Estimated max distinct speakers per session. Helps stability.
+  # null = let pyannote decide.
+  max_speakers: 6
+
+  # --- Speaker identity matching (per-segment embedding cosine similarity) ---
+  # Sophist matches each diarized segment to a session-local table of speaker
+  # centroids using cosine similarity in the wespeaker embedding space.
+
+  # Threshold for matching a long-enough segment to an existing speaker.
+  # Lower = more permissive — fewer phantom speakers, but two different
+  # people may get force-merged into one label.
+  # Higher = stricter — same person across chunks may spawn duplicate labels.
+  # 0.65 is the default for typical compressed audio (Discord/Zoom); raise
+  # toward 0.70-0.75 for clean studio audio if different speakers are merging.
+  embedding_threshold: 0.65
+
+  # Tighter threshold for short utterances (backchannels: "yeah", "right",
+  # "mhm"). Their embeddings are inherently noisy and shouldn't be allowed
+  # to merge into a centroid on weak evidence.
+  embedding_threshold_short: 0.85
+
+  # Anything shorter than this gets the strict threshold + the recency
+  # fallback below. Tuned to typical backchannel length.
+  short_segment_seconds: 1.5
+
+  # When a short utterance fails the strict threshold, inherit whoever spoke
+  # within the last N seconds rather than creating a new identity. This is
+  # the fix for the "yeah/right -> Speaker_26" fragmentation pattern.
+  # Lower = more conservative (more new speakers).
+  # Higher = more aggressive merging (risk: stray backchannel attributed to
+  # the wrong person if speakers swap quickly).
+  recent_fallback_seconds: 3.0
+
+llm:
+  endpoint: "http://localhost:11434"
+
+  # Model picker. Larger = stronger counter-arguments, more VRAM, slower.
+  # The default needs ~9 GB; on a 24 GB card you still have headroom for
+  # faster-whisper + pyannote.
+  #
+  #   qwen2.5:14b-instruct-q4_K_M   — recommended on 24 GB (default)
+  #   qwen2.5:7b-instruct-q4_K_M    — strong for size, ~5 GB
+  #   qwen2.5:3b-instruct           — fastest, weak rebuttals, ~2 GB
+  #   llama3.1:8b-instruct-q4_K_M   — fallacy classification only
+  #   gemma2:9b-instruct-q4_K_M     — different failure modes, worth A/B
+  #
+  # Pull whatever you choose: `ollama pull qwen2.5:14b-instruct-q4_K_M`
+  model: "qwen2.5:14b-instruct-q4_K_M"
+
+  # Counter-arguments are 2-3 sentences — 200 tokens is plenty and renders
+  # significantly faster than the old 512. Raise if you want longer answers.
+  max_tokens: 200
+  temperature: 0.4
+
+  # Lines of prior transcript included as context per analysis call.
+  context_window_lines: 20
+
+  # Don't trigger the LLM unless the regex layer flagged something OR this
+  # many new lines have accumulated. Saves a lot of compute.
+  min_lines_to_trigger: 6
+
+analysis:
+  patterns_file: "config/patterns.yaml"
+
+  # Only emit hits at or above this confidence.
+  min_confidence: "medium"
+
+  include_counter_arguments: true
+  include_talking_points: true
+
+  # Cap on LLM calls per rolling 60-second window. Sophist always attempts
+  # to analyze every utterance; once this budget is hit, extras are skipped
+  # (regex hits still emit). Tune up for sparse calls, down for rapid-fire.
+  max_llm_calls_per_minute: 20
+
+  # Hard concurrency cap on in-flight LLM calls. Ollama serializes requests
+  # internally (unless OLLAMA_NUM_PARALLEL is set), so two concurrent calls
+  # at ~14s each = ~28s queue depth — still well under httpx's 60s timeout.
+  # Three or more concurrent calls cross the timeout boundary and produce
+  # client-side timeouts after a few minutes of sustained load. Default 2.
+  # Bump to 3-4 if you've raised OLLAMA_NUM_PARALLEL on the Ollama server.
+  max_concurrent_llm_calls: 2
+
+  # Same-speaker cool-down: skip LLM analysis on continuation utterances
+  # from a speaker who was already analyzed within the last N seconds. The
+  # LLM still sees the prior same-speaker lines via its context window, so
+  # nothing is "lost" — we just don't redundantly analyze each fragment of
+  # a long monologue. Speaker changes and high-confidence regex hits always
+  # bypass this cool-down.
+  # Lower = more responsive on long monologues (more analyses).
+  # Higher = less LLM load, sparser callouts during monologues.
+  # Set to 0 to disable. Default 0 because turn aggregation (below)
+  # supersedes this — analysis now runs on complete speaker turns, not
+  # individual fragments, so a per-utterance cool-down is redundant.
+  same_speaker_cooldown_seconds: 0.0
+
+  # --- Turn aggregation ---
+  # Instead of analyzing each VAD chunk in isolation (which leads to
+  # "Just new cloud deployment." being flagged as 'vagueness' because the
+  # LLM didn't see the speaker's next sentence), buffer same-speaker
+  # utterances into a logical "turn" and analyze the combined text.
+  # A turn closes when (a) someone else starts talking, (b) the speaker
+  # is silent longer than turn_silence_seconds, or (c) the hard
+  # turn_max_seconds cap is hit (so a 5-minute monologue still gets
+  # periodic analysis instead of waiting until they finish).
+
+  # Silence threshold to close an open turn. Lower = more responsive
+  # analysis but more fragmentation; higher = better context but slower
+  # analysis arrival. 8s catches natural turn-taking on most conversations.
+  turn_silence_seconds: 8.0
+
+  # Hard cap on turn duration. Even if a speaker hasn't paused, a turn
+  # is flushed every N seconds so the analysis stays current.
+  turn_max_seconds: 30.0
+
+  # Skip LLM analysis for turns under this many words. Higher = more
+  # selective (longer/substantive content only), lower = more coverage
+  # but more noise on filler-heavy short turns.
+  turn_min_words: 12
+
+  # Conversation synthesis — a pinned "forest view" card at the top of the
+  # stream that summarizes the recent N lines, says where the configured
+  # persona's side stands (winning / losing / neutral), and suggests a
+  # next move when there's a clear opening. Costs one LLM call every
+  # synthesis_interval_seconds. Set to 0 to disable.
+  synthesis_interval_seconds: 45.0
+  # How many recent utterances each synthesis call sees. Bigger = better
+  # continuity, more tokens. 30 ≈ 2-3 minutes of dialogue.
+  synthesis_context_lines: 30
+
+persona:
+  # Plain text describing the viewpoint Sophist should argue from.
+  # Blank = neutral fallacy-only mode (no counter-arguments).
+  text: ""
+
+  # When true, defend the persona no matter what (debate-practice mode).
+  strict_mode: false
+
+  # Persist user-saved personas across runs.
+  history_path: "config/persona_history.yaml"
+
+server:
+  # Localhost only by default. Change to "0.0.0.0" if you want to open the
+  # UI from another device on your LAN (your phone, a laptop).
+  host: "127.0.0.1"
+  port: 8765
+
+  # Optional shared-secret if you ever expose the port beyond your trusted
+  # network. Leave null for local-only use.
+  auth_token: null
+
+  # Open the web UI in the default browser on startup.
+  auto_open_browser: true
+
+logging:
+  level: "INFO"        # DEBUG, INFO, WARNING, ERROR
+  format: "pretty"     # pretty (dev) or json (prod)
+  file: null

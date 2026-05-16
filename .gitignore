@@ -1,0 +1,185 @@
+# =============================================================================
+# Secrets — never commit these. The biggest leak risk.
+# =============================================================================
+# Environment variable files (convention even if Sophist uses config.yaml).
+.env
+.env.*
+!.env.example
+
+# Keys and certificates.
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+.netrc
+
+# Generic secrets bundles (anything someone might dump here by accident).
+secrets/
+secrets.yaml
+secrets.yml
+secrets.json
+*.secret
+*.credentials
+
+
+# =============================================================================
+# Sophist runtime — user-specific config, audio, logs, captured data.
+# =============================================================================
+# User config contains the HF token. The example file is committed; the
+# real one with secrets is not.
+config/config.yaml
+# Per-user persona history.
+config/persona_history.yaml
+# Per-user fallacy pattern overrides (users tune these for their domain).
+config/patterns.yaml
+
+# Captured / temporary audio. Recordings are sensitive — ignore aggressively.
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.opus
+*.aac
+*.webm
+
+# Application logs.
+logs/
+*.log
+*.log.*
+
+# Model weights and downloaded files. Sophist downloads models via uv +
+# Hugging Face + Ollama; the model caches live outside the repo. These
+# patterns catch any weights that get dropped here accidentally.
+models/
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.safetensors
+*.onnx
+*.gguf
+
+# Local caches (e.g. if someone sets HF_HOME or similar inside the repo).
+cache/
+.cache/
+
+# Dev console exports / debug dumps.
+exports/
+
+# Process / runtime files.
+*.pid
+pidfile
+
+
+# =============================================================================
+# Python
+# =============================================================================
+__pycache__/
+# *.py[cod] catches .pyc (bytecode), .pyo (legacy optimized), and .pyd (Windows DLL).
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Packaging artifacts.
+build/
+dist/
+*.egg
+*.egg-info/
+.eggs/
+*.whl
+pip-wheel-metadata/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# PEP 582.
+__pypackages__/
+
+# Cython debug.
+cython_debug/
+
+
+# =============================================================================
+# Virtual environments
+# =============================================================================
+.venv/
+venv/
+env/
+ENV/
+
+
+# =============================================================================
+# uv
+# =============================================================================
+.python-version
+# uv.lock is intentionally committed for reproducible installs.
+
+
+# =============================================================================
+# Testing, type checking, linting
+# =============================================================================
+.pytest_cache/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+.tox/
+.nox/
+.hypothesis/
+
+# Coverage.
+.coverage
+.coverage.*
+coverage.xml
+*.cover
+htmlcov/
+nosetests.xml
+
+
+# =============================================================================
+# Profiling
+# =============================================================================
+*.prof
+*.lprof
+
+
+# =============================================================================
+# IDE / editors
+# =============================================================================
+.vscode/
+.idea/
+*.iml
+.fleet/
+.zed/
+*.code-workspace
+*.swp
+*.swo
+*~
+
+
+# =============================================================================
+# Backups / temp / merge artifacts
+# =============================================================================
+*.bak
+*.tmp
+*.orig
+*.rej
+
+
+# =============================================================================
+# OS clutter
+# =============================================================================
+.DS_Store
+Icon?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
