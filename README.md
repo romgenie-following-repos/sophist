@@ -1,3 +1,5 @@
+![Dark teal speech bubble holding an audio waveform with a golden center bar](assets/intro.svg)
+
 # Sophist
 
 A local Windows desktop app that listens to whatever's playing through
