@@ -35,18 +35,17 @@ class FakeClock:
 
 # -------- Basic identity matching --------
 
-def test_first_speaker_gets_speaker_a():
-    reg = SpeakerRegistry()
-    label = reg.resolve_segment(_seg(0.0, 2.0), _vec(1, 0, 0))
-    assert label == "Speaker_A"
+def test_named_speaker_keeps_identity_as_voice_embedding_drifts():
+    reg = SpeakerRegistry(threshold=0.70, ewma_alpha=0.5)
+    assert reg.resolve_segment(_seg(0.0, 2.0), _vec(1, 0, 0)) == "Speaker_A"
+    reg.rename("Speaker_A", "Alice")
+    assert reg.resolve_segment(_seg(3.0, 5.0), _vec(0.8, 0.6, 0)) == "Speaker_A"
 
-
-def test_same_voice_inherits_existing_label():
-    reg = SpeakerRegistry()
-    reg.resolve_segment(_seg(0.0, 2.0), _vec(1, 0, 0))
-    # Nearly identical embedding — cosine ~1.0, well above default 0.70.
-    label = reg.resolve_segment(_seg(3.0, 5.0), _vec(0.99, 0.05, 0))
-    assert label == "Speaker_A"
+    # This voice is below threshold against the initial embedding.
+    assert reg.resolve_segment(_seg(6.0, 8.0), _vec(0.6, 0.8, 0)) == "Speaker_A"
+    assert reg.snapshot() == [
+        {"stable_label": "Speaker_A", "display_name": "Alice", "similarity": 0.822, "segments": 3},
+    ]
 
 
 def test_dissimilar_voice_spawns_new_label():
@@ -177,24 +176,6 @@ def test_long_segment_unmatched_spawns_new_even_with_recent_speaker():
     assert label == "Speaker_B"
 
 
-# -------- EWMA centroid behavior --------
-
-def test_ewma_centroid_drifts_toward_new_observations():
-    reg = SpeakerRegistry(ewma_alpha=0.5)
-    reg.resolve_segment(_seg(0.0, 2.0), _vec(1, 0, 0))
-    reg.resolve_segment(_seg(3.0, 5.0), _vec(0.9, 0.4, 0))
-    centroid = reg._centroids["Speaker_A"].vector
-    assert centroid[1] > 0.1, "Centroid should pick up the second observation"
-
-
-def test_centroid_observation_count_tracks_matches():
-    reg = SpeakerRegistry()
-    reg.resolve_segment(_seg(0.0, 2.0), _vec(1, 0, 0))
-    reg.resolve_segment(_seg(3.0, 5.0), _vec(0.99, 0.01, 0))
-    reg.resolve_segment(_seg(6.0, 8.0), _vec(0.98, 0.02, 0))
-    assert reg._centroids["Speaker_A"].observations == 3
-
-
 # -------- Embedding-absent handling --------
 
 def test_no_embedding_with_recent_speaker_uses_fallback():
@@ -231,31 +212,6 @@ def test_reset_clears_all_state():
     # Display name from previous session is gone.
     assert reg.get_display_name("Speaker_A") == "Speaker_A"
 
-
-# -------- Snapshot / rename --------
-
-def test_snapshot_includes_similarity_and_segment_count():
-    reg = SpeakerRegistry()
-    reg.resolve_segment(_seg(0.0, 2.0), _vec(1, 0, 0))
-    reg.resolve_segment(_seg(3.0, 5.0), _vec(0.99, 0.05, 0))
-    snap = {row["stable_label"]: row for row in reg.snapshot()}
-    assert "Speaker_A" in snap
-    assert snap["Speaker_A"]["segments"] == 2
-    # The second observation's similarity was well above threshold.
-    assert snap["Speaker_A"]["similarity"] > 0.95
-
-
-def test_rename_persists_until_reset():
-    reg = SpeakerRegistry()
-    reg.resolve_segment(_seg(0.0, 2.0), _vec(1, 0, 0))
-    reg.rename("Speaker_A", "Alice")
-    assert reg.get_display_name("Speaker_A") == "Alice"
-    # New utterance from the same speaker keeps the name.
-    reg.resolve_segment(_seg(3.0, 5.0), _vec(0.99, 0.05, 0))
-    assert reg.get_display_name("Speaker_A") == "Alice"
-
-
-# -------- Realistic scenario --------
 
 # -------- noisy=True (bypass chunks) --------
 
