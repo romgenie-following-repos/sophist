@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from uuid import uuid4
 
@@ -9,10 +10,41 @@ from sophist.analysis.types import Utterance
 from sophist.persona.prompt_builder import build_system_prompt, build_user_prompt
 
 
-def test_blank_persona_triggers_neutral_mode():
-    prompt = build_system_prompt("", strict_mode=False)
-    assert "neutral mode" in prompt.lower()
-    assert "only the 'fallacies' field" in prompt
+def test_prompt_schemas_preserve_metadata_and_neutral_limits():
+    neutral = build_system_prompt("  ")
+    active = build_system_prompt("Offer concrete evidence.")
+    assert "neutral mode" in neutral.lower()
+    assert "only the 'fallacies' field" in neutral
+
+    schemas = []
+    for prompt in (neutral, active):
+        _, heading, schema = prompt.partition("OUTPUT SCHEMA:")
+        assert heading
+        fields = dict(re.findall(r'^ *"(\w+)": *(.*)$', schema, re.MULTILINE))
+        assert {"fallacies", "fallacy_id"} <= fields.keys()
+        schemas.append(fields)
+
+    neutral_fields, active_fields = schemas
+    metadata = (
+        "tone", "sincerity", "confidence", "stance", "heat", "claim_type",
+        "bs_meter", "bs_meter_reason", "polygraph", "polygraph_reason",
+    )
+    for field in metadata:
+        assert neutral_fields[field] == active_fields[field]
+
+    vocabulary = {
+        "tone": "neutral assertive defensive dismissive sarcastic curious frustrated "
+                "joking earnest hedging aggressive",
+        "stance": "agreeing disagreeing qualifying pivoting asking joking narrating",
+        "claim_type": "factual opinion anecdote question joke meta",
+    }
+    for field, expected in vocabulary.items():
+        options = active_fields[field].strip('",<> ').split(" | ")
+        assert set(expected.split()) <= set(options)
+
+    for field in ("counter", "talking_point", "concession"):
+        assert neutral_fields[field].removesuffix(",") == "null"
+        assert active_fields[field].startswith('"string or null')
 
 
 def test_strict_mode_disables_concessions():
@@ -30,12 +62,6 @@ def test_user_persona_text_appears_in_prompt():
     persona = "Argue from a libertarian perspective. Focus on liberty."
     prompt = build_system_prompt(persona, strict_mode=False)
     assert persona in prompt
-
-
-def test_output_schema_in_prompt():
-    prompt = build_system_prompt("", strict_mode=False)
-    assert "fallacy_id" in prompt
-    assert "OUTPUT SCHEMA" in prompt
 
 
 def test_user_prompt_includes_target_and_context():
@@ -68,45 +94,6 @@ def test_user_prompt_handles_empty_context():
     prompt = build_user_prompt(target, [], regex_candidates=[])
     assert "no prior context yet" in prompt
     assert "Regex pre-scan flagged: nothing" in prompt
-
-
-def test_metadata_enum_values_in_schema():
-    """Every enum value the parser accepts must appear in the schema string,
-    otherwise the model has no way to pick the right token."""
-    prompt = build_system_prompt("argue libertarianism", strict_mode=False)
-    for tone in (
-        "neutral", "assertive", "defensive", "dismissive", "sarcastic",
-        "curious", "frustrated", "joking", "earnest", "hedging", "aggressive",
-    ):
-        assert tone in prompt, f"tone value missing: {tone}"
-    for stance in (
-        "agreeing", "disagreeing", "qualifying", "pivoting", "asking", "narrating",
-    ):
-        assert stance in prompt, f"stance value missing: {stance}"
-    for claim in ("factual", "opinion", "anecdote", "question", "meta"):
-        assert claim in prompt, f"claim_type value missing: {claim}"
-    assert "bs_meter" in prompt
-    assert "bs_meter_reason" in prompt
-    assert "heat" in prompt
-
-
-def test_neutral_mode_still_emits_metadata_fields():
-    """Metadata is observational and must fire in both modes; only the
-    argumentative trio is pinned to null in neutral mode."""
-    prompt = build_system_prompt("", strict_mode=False)
-    assert "tone" in prompt
-    assert "bs_meter" in prompt
-    # Existing substring still holds — argumentative output stays gated.
-    assert "only the 'fallacies' field" in prompt
-
-
-def test_polygraph_in_schema_both_modes():
-    """Polygraph is observational and must appear in both schemas."""
-    persona_prompt = build_system_prompt("argue libertarianism", strict_mode=False)
-    neutral_prompt = build_system_prompt("", strict_mode=False)
-    for prompt in (persona_prompt, neutral_prompt):
-        assert "polygraph" in prompt
-        assert "polygraph_reason" in prompt
 
 
 def test_polygraph_calibration_anchors_in_prompt():
