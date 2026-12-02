@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from sophist.analysis.pipeline import AnalysisPipeline
 from sophist.analysis.regex_matcher import RegexMatcher
 from sophist.analysis.types import AnalysisResult, Utterance
 from sophist.config import AnalysisConfig, LLMConfig
-from sophist.event_bus import EventBus
+from sophist.event_bus import EventBus, Topics
 from sophist.persona.store import PersonaSnapshot, PersonaStore
 
 BUILTIN = Path(__file__).resolve().parents[1] / "src" / "sophist" / "patterns" / "core.yaml"
@@ -29,16 +30,8 @@ def _make_pipeline(
     max_concurrent: int = 32,
     cooldown: float = 0.0,
     llm_side_effect=None,
-) -> tuple[AnalysisPipeline, MagicMock]:
-    """Build a pipeline with a mock LLM analyzer so we can count calls
-    without doing real HTTP requests.
-
-    LLMAnalyzer uses slots=True (read-only attrs), so we substitute a
-    MagicMock that matches the interface AnalysisPipeline actually uses:
-    `.config` (with .context_window_lines) and `.analyze(...)` (awaitable).
-    Existing rate-limit tests use max_concurrent=32 so concurrency never
-    bites; the concurrency tests below override this.
-    """
+) -> tuple[AnalysisPipeline, AsyncMock]:
+    """Build the real pipeline with a local analyzer substitute."""
     cfg = AnalysisConfig(
         max_llm_calls_per_minute=max_per_minute,
         max_concurrent_llm_calls=max_concurrent,
@@ -47,11 +40,10 @@ def _make_pipeline(
     bus = EventBus()
     matcher = RegexMatcher.from_files(BUILTIN)
 
-    mock_llm = MagicMock()
-    mock_llm.config = LLMConfig()
     if llm_side_effect is None:
         llm_side_effect = lambda target, **_: AnalysisResult(utterance_id=target.id)
-    mock_llm.analyze = AsyncMock(side_effect=llm_side_effect)
+    analyze = AsyncMock(side_effect=llm_side_effect)
+    llm = SimpleNamespace(config=LLMConfig(), analyze=analyze)
 
     persona = PersonaStore(
         active=PersonaSnapshot(text="", strict_mode=False),
@@ -61,11 +53,11 @@ def _make_pipeline(
         config=cfg,
         bus=bus,
         matcher=matcher,
-        llm=mock_llm,
+        llm=llm,
         persona=persona,
         clock=clock_fn,
     )
-    return pipeline, mock_llm.analyze
+    return pipeline, analyze
 
 
 class FakeClock:
@@ -81,70 +73,41 @@ class FakeClock:
         self.t += seconds
 
 
-async def test_rate_limiter_allows_n_calls(tmp_path):
-    """The first N calls within a 60s window should all reach the LLM."""
+def _observe_skipped_calls(pipeline, monkeypatch):
+    skipped = []
+    publish = pipeline.bus.publish
+
+    async def record(topic, payload):
+        if topic == Topics.LLM_CALL_SKIPPED:
+            skipped.append((payload["utterance_id"], payload["reason"]))
+        await publish(topic, payload)
+
+    monkeypatch.setattr(pipeline.bus, "publish", record)
+    return skipped
+
+
+async def test_rolling_budget_reopens_only_expired_slots(tmp_path, monkeypatch):
     clock = FakeClock()
-    pipeline, mock = _make_pipeline(max_per_minute=5, clock_fn=clock, tmp_path=tmp_path)
+    pipeline, analyze = _make_pipeline(max_per_minute=2, clock_fn=clock, tmp_path=tmp_path)
+    skipped = _observe_skipped_calls(pipeline, monkeypatch)
 
-    for i in range(5):
-        await pipeline.handle_utterance(_u(f"utterance {i}"))
-        clock.advance(0.5)
+    # Fill both slots, expire only the oldest call, then expire the entire window.
+    steps = (
+        (0, True), (30, True), (1, False),
+        (30, True), (0, False),
+        (61, True), (0, True), (0, False),
+    )
+    expected_skips = []
+    for elapsed, admitted in steps:
+        clock.advance(elapsed)
+        utterance = _u("Synthetic statement")
+        prior_calls = analyze.await_count
+        await pipeline.handle_utterance(utterance)
+        assert analyze.await_count == prior_calls + int(admitted)
+        if not admitted:
+            expected_skips.append((str(utterance.id), "rate_limited"))
 
-    assert mock.await_count == 5
-
-
-async def test_rate_limiter_rejects_after_budget_exhausted(tmp_path):
-    """The N+1th call within a 60s window should be skipped."""
-    clock = FakeClock()
-    pipeline, mock = _make_pipeline(max_per_minute=3, clock_fn=clock, tmp_path=tmp_path)
-
-    for i in range(5):
-        await pipeline.handle_utterance(_u(f"utterance {i}"))
-        clock.advance(0.5)
-
-    # 3 allowed, 2 rate-limited.
-    assert mock.await_count == 3
-
-
-async def test_rate_limiter_recovers_after_window(tmp_path):
-    """Old entries should be evicted from the rolling window."""
-    clock = FakeClock()
-    pipeline, mock = _make_pipeline(max_per_minute=2, clock_fn=clock, tmp_path=tmp_path)
-
-    # Burn the budget.
-    await pipeline.handle_utterance(_u("first"))
-    await pipeline.handle_utterance(_u("second"))
-    assert mock.await_count == 2
-
-    # Still over budget within the window.
-    await pipeline.handle_utterance(_u("third"))
-    assert mock.await_count == 2  # rejected
-
-    # Advance past the window — entries should expire.
-    clock.advance(61.0)
-    await pipeline.handle_utterance(_u("fourth"))
-    assert mock.await_count == 3  # accepted again
-
-
-async def test_rate_limiter_partial_window_eviction(tmp_path):
-    """Only entries older than 60s should be evicted, not all of them."""
-    clock = FakeClock()
-    pipeline, mock = _make_pipeline(max_per_minute=2, clock_fn=clock, tmp_path=tmp_path)
-
-    await pipeline.handle_utterance(_u("first"))    # at t=0
-    clock.advance(30.0)
-    await pipeline.handle_utterance(_u("second"))   # at t=30
-    assert mock.await_count == 2
-
-    # At t=31: window is [t-60, t] = [-29, 31]. Both calls still in window.
-    clock.advance(1.0)
-    await pipeline.handle_utterance(_u("third"))
-    assert mock.await_count == 2  # rejected
-
-    # At t=61: window is [1, 61]. Only the t=30 call still in window.
-    clock.advance(30.0)
-    await pipeline.handle_utterance(_u("fourth"))
-    assert mock.await_count == 3  # accepted (one slot free)
+    assert skipped == expected_skips
 
 
 async def test_low_confidence_candidates_reach_llm(tmp_path):
@@ -181,115 +144,37 @@ async def test_neutral_utterance_still_attempts_llm(tmp_path):
 # max_concurrent_llm_calls reach Ollama simultaneously, otherwise calls pile
 # up at Ollama's internal queue and individual httpx.post calls time out.
 
-async def test_concurrency_cap_serializes_simultaneous_calls(tmp_path):
-    """Two concurrent handle_utterance calls with max_concurrent=1: the
-    second must skip with reason=overloaded rather than queue."""
-    clock = FakeClock()
-    release = asyncio.Event()
-    inflight_peak = 0
-    inflight_now = 0
-
-    async def slow_llm(target, **_):
-        nonlocal inflight_peak, inflight_now
-        inflight_now += 1
-        inflight_peak = max(inflight_peak, inflight_now)
-        try:
-            await release.wait()
-            return AnalysisResult(utterance_id=target.id)
-        finally:
-            inflight_now -= 1
-
-    pipeline, mock = _make_pipeline(
-        max_per_minute=100,
-        max_concurrent=1,
-        clock_fn=clock,
-        tmp_path=tmp_path,
-        llm_side_effect=slow_llm,
-    )
-
-    # Fire two concurrent calls. The second hits the cap and must skip.
-    t1 = asyncio.create_task(pipeline.handle_utterance(_u("first")))
-    # Yield so t1 enters self.llm.analyze and increments the in-flight counter.
-    await asyncio.sleep(0)
-    t2 = asyncio.create_task(pipeline.handle_utterance(_u("second")))
-    await asyncio.sleep(0)
-
-    # Let the first call finish.
-    release.set()
-    await asyncio.gather(t1, t2)
-
-    assert inflight_peak == 1, "concurrency cap allowed simultaneous in-flight calls"
-    assert mock.await_count == 1, "second call should have been skipped, not queued"
-
-
-async def test_concurrency_cap_recovers_after_inflight_finishes(tmp_path):
-    """After an in-flight call finishes, the next call should be accepted."""
-    clock = FakeClock()
-    pipeline, mock = _make_pipeline(
-        max_per_minute=100, max_concurrent=1, clock_fn=clock, tmp_path=tmp_path,
-    )
-
-    await pipeline.handle_utterance(_u("first"))   # finishes synchronously (mock)
-    await pipeline.handle_utterance(_u("second"))  # in-flight is back to 0
-    assert mock.await_count == 2
-
-
-async def test_overloaded_skip_publishes_distinct_reason(tmp_path):
-    """A concurrency-cap skip should report reason='overloaded', not
-    'rate_limited'. Distinct reasons make the dev console debuggable."""
-    clock = FakeClock()
+async def test_overload_skips_a_busy_call_and_releases_the_slot(tmp_path, monkeypatch):
+    started = asyncio.Event()
     release = asyncio.Event()
 
     async def slow_llm(target, **_):
+        started.set()
         await release.wait()
         return AnalysisResult(utterance_id=target.id)
 
-    pipeline, _mock = _make_pipeline(
+    pipeline, analyze = _make_pipeline(
         max_per_minute=100,
         max_concurrent=1,
-        clock_fn=clock,
+        clock_fn=FakeClock(),
         tmp_path=tmp_path,
         llm_side_effect=slow_llm,
     )
+    skipped = _observe_skipped_calls(pipeline, monkeypatch)
+    rejected = _u("Concurrent statement")
+    inflight = asyncio.create_task(pipeline.handle_utterance(_u("First statement")))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        result = await asyncio.wait_for(pipeline.handle_utterance(rejected), timeout=2.0)
+        assert result.utterance_id == rejected.id
+        assert analyze.await_count == 1
+        assert skipped == [(str(rejected.id), "overloaded")]
+    finally:
+        release.set()
+        await asyncio.wait_for(inflight, timeout=2.0)
 
-    # Subscribe to LLM_CALL_SKIPPED events before firing.
-    from sophist.event_bus import Topics
-    skip_events: list = []
-
-    async def collect():
-        async for ev in pipeline.bus.subscribe(topics={Topics.LLM_CALL_SKIPPED}):
-            skip_events.append(ev.payload)
-            if len(skip_events) >= 1:
-                return
-
-    collector = asyncio.create_task(collect())
-    await asyncio.sleep(0)  # let the collector subscribe
-
-    t1 = asyncio.create_task(pipeline.handle_utterance(_u("first")))
-    await asyncio.sleep(0)
-    await pipeline.handle_utterance(_u("second"))  # skipped, fires event
-
-    await asyncio.wait_for(collector, timeout=1.0)
-    release.set()
-    await t1
-
-    assert len(skip_events) == 1
-    assert skip_events[0]["reason"] == "overloaded"
-
-
-async def test_rate_limit_still_fires_when_under_concurrency_cap(tmp_path):
-    """A burst that exhausts the per-minute budget should still emit
-    reason='rate_limited' even though concurrency was never the issue."""
-    clock = FakeClock()
-    pipeline, mock = _make_pipeline(
-        max_per_minute=2, max_concurrent=32, clock_fn=clock, tmp_path=tmp_path,
-    )
-
-    for i in range(5):
-        await pipeline.handle_utterance(_u(f"utterance {i}"))
-        clock.advance(0.1)
-
-    assert mock.await_count == 2  # only the first two get through the rate limiter
+    await pipeline.handle_utterance(_u("After release"))
+    assert analyze.await_count == 2
 
 
 # ---- Same-speaker cool-down tests ----
@@ -454,7 +339,6 @@ async def test_continuation_skip_publishes_reason(tmp_path):
         max_per_minute=100, cooldown=15.0, clock_fn=clock, tmp_path=tmp_path,
     )
 
-    from sophist.event_bus import Topics
     skip_events: list = []
 
     async def collect():
