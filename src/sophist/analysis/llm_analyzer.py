@@ -385,6 +385,18 @@ def _pick(val: object, allowed: frozenset[str]) -> str | None:
     return val if isinstance(val, str) and val in allowed else None
 
 
+def _parse_level(value: object) -> int | None:
+    """Accept JSON integers and decimal strings for levels zero through three."""
+    if isinstance(value, str) and value.isdecimal():
+        try:
+            value = int(value)
+        except ValueError:
+            return None
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 3:
+        return value
+    return None
+
+
 def _parse_metadata(parsed: dict) -> UtteranceMetadata | None:
     """Extract the metadata block. Returns None if the model emitted none of
     the metadata keys (so legacy responses don't produce empty-but-present
@@ -392,16 +404,7 @@ def _parse_metadata(parsed: dict) -> UtteranceMetadata | None:
     if not any(k in parsed for k in _METADATA_KEYS):
         return None
 
-    heat_raw = parsed.get("heat")
-    # qwen sometimes returns heat as a stringified int ("0" vs 0). Accept both.
-    if isinstance(heat_raw, bool):  # bool is a subclass of int — exclude.
-        heat: int | None = None
-    elif isinstance(heat_raw, int) and 0 <= heat_raw <= 3:
-        heat = heat_raw
-    elif isinstance(heat_raw, str) and heat_raw.isdigit() and 0 <= int(heat_raw) <= 3:
-        heat = int(heat_raw)
-    else:
-        heat = None
+    heat = _parse_level(parsed.get("heat"))
 
     bs = _pick(parsed.get("bs_meter"), _BS_LEVELS)
     reason_raw = parsed.get("bs_meter_reason")
@@ -412,18 +415,7 @@ def _parse_metadata(parsed: dict) -> UtteranceMetadata | None:
         else None
     )
 
-    # Polygraph: same int 0-3 parsing as heat (bool excluded, stringified
-    # ints accepted). qwen tends to under-use 3, llama tends to over-use 2 —
-    # same drift pattern as heat.
-    poly_raw = parsed.get("polygraph")
-    if isinstance(poly_raw, bool):
-        polygraph: int | None = None
-    elif isinstance(poly_raw, int) and 0 <= poly_raw <= 3:
-        polygraph = poly_raw
-    elif isinstance(poly_raw, str) and poly_raw.isdigit() and 0 <= int(poly_raw) <= 3:
-        polygraph = int(poly_raw)
-    else:
-        polygraph = None
+    polygraph = _parse_level(parsed.get("polygraph"))
 
     poly_reason_raw = parsed.get("polygraph_reason")
     # Levels 0/1 are ambient — no reason needed. Only preserve the reason
@@ -485,14 +477,19 @@ def _parse_result(content: str, target: Utterance) -> AnalysisResult:
             return AnalysisResult(utterance_id=target.id)
 
     fallacies: list[FallacyHit] = []
-    for f in parsed.get("fallacies") or []:
+    entries = parsed.get("fallacies")
+    if not isinstance(entries, list):
+        entries = []
+    for f in entries:
         if not isinstance(f, dict):
             continue
-        fid = f.get("fallacy_id") or "unknown"
+        fid = f.get("fallacy_id")
+        if not isinstance(fid, str):
+            continue
         # The LLM sometimes emits `fallacy_id: "none"` (or "n/a", "null") as
         # a "no fallacy here" signal rather than just omitting the array
         # entry. Don't surface these as real tags.
-        if fid.strip().lower() in {"none", "n/a", "null", "no_fallacy", "unknown"}:
+        if fid.strip().lower() in {"", "none", "n/a", "null", "no_fallacy", "unknown"}:
             continue
         fallacies.append(
             FallacyHit(
