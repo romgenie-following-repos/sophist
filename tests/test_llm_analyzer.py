@@ -86,32 +86,19 @@ def test_parse_missing_metadata_returns_none():
     assert result.metadata is None
 
 
-def test_parse_accepts_stringified_heat():
-    """qwen2.5 occasionally returns heat as a stringified int despite the
-    schema. Accept it; reject non-digit strings and out-of-range values."""
+def test_parse_heat_and_polygraph_validate_levels():
     target = _u()
-    response = json.dumps({"heat": "2", "tone": "neutral", "fallacies": []})
-    result = _parse_result(response, target)
-    assert result.metadata is not None
-    assert result.metadata.heat == 2
-
-    # Out-of-range stringified value normalizes to None.
-    response = json.dumps({"heat": "9", "tone": "neutral", "fallacies": []})
-    result = _parse_result(response, target)
-    assert result.metadata is not None
-    assert result.metadata.heat is None
-
-    # Non-digit string normalizes to None.
-    response = json.dumps({"heat": "high", "tone": "neutral", "fallacies": []})
-    result = _parse_result(response, target)
-    assert result.metadata is not None
-    assert result.metadata.heat is None
-
-    # Booleans are NOT accepted (Python `True` is technically an int).
-    response = json.dumps({"heat": True, "tone": "neutral", "fallacies": []})
-    result = _parse_result(response, target)
-    assert result.metadata is not None
-    assert result.metadata.heat is None
+    for value, expected in (
+        (0, 0), (1, 1), (2, 2), (3, 3), ("2", 2), ("02", 2), ("٢", 2),
+        (99, None), (5, None), (-1, None), (True, None), (False, None),
+        (2.0, None), ("9", None), ("high", None), ("²", None),
+        ("9" * 5000, None), (None, None),
+    ):
+        response = json.dumps({"heat": value, "polygraph": value})
+        metadata = _parse_result(response, target).metadata
+        assert metadata is not None
+        assert metadata.heat == expected
+        assert metadata.polygraph == expected
 
 
 def test_parse_drops_dangling_bs_reason():
@@ -178,45 +165,6 @@ def test_parse_unrepairable_truncation_returns_empty():
     assert result.fallacies == ()
 
 
-def test_parse_polygraph_round_trip():
-    """polygraph 0/1/2/3 all survive parsing as ints."""
-    target = _u()
-    for level in (0, 1, 2, 3):
-        response = json.dumps({"polygraph": level, "tone": "neutral", "fallacies": []})
-        result = _parse_result(response, target)
-        assert result.metadata is not None
-        assert result.metadata.polygraph == level
-
-
-def test_parse_polygraph_rejects_out_of_range():
-    """Out-of-range, wrong type, or vocabulary-string polygraph → None."""
-    target = _u()
-    for bad in (5, -1, True, "high", None):
-        response = json.dumps({"polygraph": bad, "tone": "neutral", "fallacies": []})
-        result = _parse_result(response, target)
-        assert result.metadata is not None
-        assert result.metadata.polygraph is None, f"expected None for {bad!r}"
-
-
-def test_parse_accepts_stringified_polygraph():
-    """qwen sometimes returns ordinals as strings — accept "2", reject "9" / "x"."""
-    target = _u()
-    response = json.dumps({"polygraph": "2", "tone": "neutral", "fallacies": []})
-    result = _parse_result(response, target)
-    assert result.metadata is not None
-    assert result.metadata.polygraph == 2
-
-    response = json.dumps({"polygraph": "9", "tone": "neutral", "fallacies": []})
-    result = _parse_result(response, target)
-    assert result.metadata is not None
-    assert result.metadata.polygraph is None
-
-    response = json.dumps({"polygraph": "high", "tone": "neutral", "fallacies": []})
-    result = _parse_result(response, target)
-    assert result.metadata is not None
-    assert result.metadata.polygraph is None
-
-
 def test_parse_drops_polygraph_reason_below_threshold():
     """polygraph_reason only matters at level >= 2 — the chip doesn't surface
     below that, so a dangling reason would mislead any tooltip fallback."""
@@ -272,14 +220,27 @@ def test_parse_legacy_response_without_polygraph():
     assert result.metadata.polygraph_reason is None
 
 
-def test_parse_keeps_fallacies_with_metadata():
-    """Metadata shouldn't break the existing fallacy parsing path."""
+def test_parse_ignores_non_array_fallacies_and_keeps_metadata():
+    target = _u()
+    for entries in (True, 3, "not an array", {"fallacy_id": "ad_hominem"}):
+        result = _parse_result(json.dumps({"fallacies": entries, "tone": "curious"}), target)
+        assert result.fallacies == ()
+        assert result.metadata is not None
+        assert result.metadata.tone == "curious"
+
+
+def test_parse_keeps_valid_fallacies_among_malformed_entries():
     target = _u()
     response = json.dumps(
         {
             "tone": "assertive",
             "stance": "disagreeing",
             "fallacies": [
+                {"fallacy_id": 17},
+                {"fallacy_id": ["appeal_to_popularity"]},
+                {"fallacy_id": "none"},
+                {"fallacy_id": " "},
+                "invalid entry",
                 {
                     "fallacy_id": "appeal_to_popularity",
                     "quote": "everyone agrees",
