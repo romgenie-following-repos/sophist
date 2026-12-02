@@ -18,24 +18,15 @@ def _seg(label: str, start: float, end: float) -> SpeakerSegment:
     return SpeakerSegment(speaker_label=label, start_seconds=start, end_seconds=end)
 
 
-def test_drops_segments_under_minimum_duration():
-    """Sub-500ms segments are noise from pyannote and must be dropped —
-    they're a major source of phantom speaker labels."""
-    segments = [
-        _seg("SPEAKER_00", 0.0, 0.2),   # 200ms — drop
-        _seg("SPEAKER_01", 1.0, 2.0),   # 1.0s — keep
-        _seg("SPEAKER_02", 3.0, 3.3),   # 300ms — drop
-    ]
-    result = _postprocess_segments(segments)
-    assert len(result) == 1
-    assert result[0].speaker_label == "SPEAKER_01"
+def test_keeps_only_segments_at_or_above_the_duration_floor():
+    zero = _seg("SPEAKER_00", 0.0, 0.0)
+    brief = _seg("SPEAKER_01", 1.0, 1.2)
+    boundary = _seg("SPEAKER_02", 2.0, 2.5)
+    long = _seg("SPEAKER_03", 3.0, 4.0)
+    another_brief = _seg("SPEAKER_04", 5.0, 5.3)
 
-
-def test_keeps_segments_exactly_at_threshold():
-    """A segment of exactly 500ms is on the boundary — keep it (>=)."""
-    segments = [_seg("SPEAKER_00", 0.0, 0.5)]
-    result = _postprocess_segments(segments)
-    assert len(result) == 1
+    segments = [zero, brief, boundary, long, another_brief]
+    assert _postprocess_segments(segments) == [boundary, long]
 
 
 def test_merges_consecutive_same_speaker_with_small_gap():
@@ -90,10 +81,3 @@ def test_merge_then_drop_in_correct_order():
 
 def test_empty_input():
     assert _postprocess_segments([]) == []
-
-
-def test_zero_length_segment_dropped():
-    """A degenerate zero-length segment should be dropped, not crash."""
-    segments = [_seg("SPEAKER_00", 1.0, 1.0)]
-    result = _postprocess_segments(segments)
-    assert result == []
