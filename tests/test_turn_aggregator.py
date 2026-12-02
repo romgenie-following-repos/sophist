@@ -59,26 +59,31 @@ async def _drain_pending(agg: TurnAggregator) -> None:
         await asyncio.gather(*list(agg._pending), return_exceptions=True)
 
 
-async def test_speaker_change_flushes_previous_turn(tmp_path):
-    """When a new speaker takes the floor, the previous speaker's turn must
-    be flushed immediately — not held waiting for silence."""
+async def test_speaker_change_analyzes_mic_turn_on_its_last_card():
     agg, pipeline = _make_aggregator(min_words=1)
+    analyzed: asyncio.Queue[Utterance] = asyncio.Queue()
+    pipeline.handle_utterance.side_effect = analyzed.put
+    mic_chunks = [
+        Utterance(speaker_label="Speaker_USER", display_name="You", text=text, source="mic")
+        for text in ("We can", "ship the fix", "this afternoon.")
+    ]
 
-    await agg.add(_u("first piece of the thought", speaker="Speaker_A"))
-    await agg.add(_u("continuing the thought", speaker="Speaker_A"))
-    await agg.add(_u("bob's response", speaker="Speaker_B"))
+    try:
+        for chunk in mic_chunks:
+            await agg.add(chunk)
+        await agg.add(_u("I'll take a look."))
 
-    await _drain_pending(agg)
+        flushed = await asyncio.wait_for(analyzed.get(), timeout=1)
+        assert pipeline.handle_utterance.await_count == 1
+        assert flushed.text == "We can ship the fix this afternoon."
+        assert flushed.speaker_label == "Speaker_USER"
+        assert flushed.source == "mic"
+        assert flushed.id == mic_chunks[-1].id
+    finally:
+        await agg.stop()
 
-    # Speaker_A's turn flushed when Speaker_B arrived.
-    assert pipeline.handle_utterance.await_count == 1
-    flushed = pipeline.handle_utterance.await_args_list[0].args[0]
-    assert flushed.speaker_label == "Speaker_A"
-    assert "first piece" in flushed.text
-    assert "continuing the thought" in flushed.text
 
-
-async def test_silence_timeout_flushes_open_turn(tmp_path):
+async def test_silence_timeout_flushes_open_turn():
     """After turn_silence_seconds of no new utterances, the open turn closes."""
     # Use a small real-time silence so the test runs in <100ms.
     agg, pipeline = _make_aggregator(silence=0.05, min_words=1)
@@ -93,7 +98,7 @@ async def test_silence_timeout_flushes_open_turn(tmp_path):
     assert flushed.speaker_label == "Speaker_A"
 
 
-async def test_silence_resets_on_new_utterance(tmp_path):
+async def test_silence_resets_on_new_utterance():
     """Within-turn pauses must not close the turn — only sustained silence."""
     agg, pipeline = _make_aggregator(silence=0.1, min_words=1)
 
@@ -110,7 +115,7 @@ async def test_silence_resets_on_new_utterance(tmp_path):
     assert pipeline.handle_utterance.await_count == 1
 
 
-async def test_short_turn_below_min_words_skips_llm(tmp_path):
+async def test_short_turn_below_min_words_skips_llm():
     """Chit-chat under turn_min_words gets transcribed but not analyzed."""
     agg, pipeline = _make_aggregator(silence=0.05, min_words=8)
 
@@ -121,7 +126,7 @@ async def test_short_turn_below_min_words_skips_llm(tmp_path):
     assert pipeline.handle_utterance.await_count == 0
 
 
-async def test_long_enough_turn_reaches_llm(tmp_path):
+async def test_long_enough_turn_reaches_llm():
     """At or above turn_min_words, the turn fires analysis."""
     agg, pipeline = _make_aggregator(silence=0.05, min_words=8)
 
@@ -135,7 +140,7 @@ async def test_long_enough_turn_reaches_llm(tmp_path):
     assert pipeline.handle_utterance.await_count == 1
 
 
-async def test_max_seconds_cap_flushes_monologue(tmp_path):
+async def test_max_seconds_cap_flushes_monologue():
     """A speaker who never pauses still gets analyzed periodically thanks
     to the hard duration cap."""
     agg, pipeline = _make_aggregator(silence=10.0, max_seconds=2.0, min_words=1)
@@ -156,61 +161,7 @@ async def test_max_seconds_cap_flushes_monologue(tmp_path):
     assert "yet more material" not in flushed.text
 
 
-async def test_combined_text_preserves_speaker_order(tmp_path):
-    """The flushed utterance's text concatenates in order."""
-    agg, pipeline = _make_aggregator(min_words=1)
-
-    await agg.add(_u("alpha", speaker="Speaker_A"))
-    await agg.add(_u("beta", speaker="Speaker_A"))
-    await agg.add(_u("gamma", speaker="Speaker_A"))
-    await agg.add(_u("response", speaker="Speaker_B"))  # triggers flush
-    await _drain_pending(agg)
-
-    flushed = pipeline.handle_utterance.await_args_list[0].args[0]
-    assert flushed.text == "alpha beta gamma"
-
-
-async def test_flushed_utterance_preserves_source_field(tmp_path):
-    """The aggregator builds the combined turn-utterance via dataclasses.replace,
-    which keeps every unspecified field. The new `source` field MUST survive
-    that — a mic-source turn must remain mic-source when flushed, otherwise
-    downstream consumers (UI styling, future dedupe) will see it as loopback."""
-    agg, pipeline = _make_aggregator(min_words=1)
-
-    mic_u1 = Utterance(id=uuid4(), speaker_label="Speaker_USER",
-                       display_name="You", text="hello", source="mic")
-    mic_u2 = Utterance(id=uuid4(), speaker_label="Speaker_USER",
-                       display_name="You", text="world", source="mic")
-    await agg.add(mic_u1)
-    await agg.add(mic_u2)
-    # Speaker change triggers the flush of the mic turn.
-    await agg.add(_u("other party speaking now", speaker="Speaker_A"))
-    await _drain_pending(agg)
-
-    flushed = pipeline.handle_utterance.await_args_list[0].args[0]
-    assert flushed.speaker_label == "Speaker_USER"
-    assert flushed.source == "mic"
-
-
-async def test_flushed_utterance_uses_last_id(tmp_path):
-    """The analysis result must attach to the speaker's most recent card —
-    so the synthetic turn-utterance carries the LAST chunk's UUID."""
-    agg, pipeline = _make_aggregator(min_words=1)
-
-    u1 = _u("first", speaker="Speaker_A")
-    u2 = _u("second", speaker="Speaker_A")
-    u3 = _u("third", speaker="Speaker_A")
-    await agg.add(u1)
-    await agg.add(u2)
-    await agg.add(u3)
-    await agg.add(_u("interrupt", speaker="Speaker_B"))
-    await _drain_pending(agg)
-
-    flushed = pipeline.handle_utterance.await_args_list[0].args[0]
-    assert flushed.id == u3.id, "Analysis should attach to the LAST card in the turn"
-
-
-async def test_stop_flushes_open_turns(tmp_path):
+async def test_stop_flushes_open_turns():
     """Calling stop() drains any open turns so analysis fires before shutdown."""
     agg, pipeline = _make_aggregator(silence=60.0, min_words=1)
 
@@ -220,23 +171,7 @@ async def test_stop_flushes_open_turns(tmp_path):
     assert pipeline.handle_utterance.await_count == 1
 
 
-async def test_different_speakers_buffer_independently(tmp_path):
-    """A speaker who briefly says something while another is in the middle
-    of a turn should NOT contaminate the other speaker's turn."""
-    agg, pipeline = _make_aggregator(min_words=1)
-
-    await agg.add(_u("alice line 1", speaker="Speaker_A"))
-    await agg.add(_u("bob interjects briefly", speaker="Speaker_B"))
-    await _drain_pending(agg)
-
-    # Alice's turn flushed when Bob spoke.
-    assert pipeline.handle_utterance.await_count == 1
-    flushed = pipeline.handle_utterance.await_args_list[0].args[0]
-    assert flushed.text == "alice line 1"
-    assert flushed.speaker_label == "Speaker_A"
-
-
-async def test_publishes_turn_aggregated_event_for_analyzed_turn(tmp_path):
+async def test_publishes_turn_aggregated_event_for_analyzed_turn():
     """When a turn is analyzed, publish TURN_AGGREGATED with analyzed=True
     so the UI can clear the shimmer on earlier (non-final) cards."""
     bus = EventBus()
@@ -266,7 +201,7 @@ async def test_publishes_turn_aggregated_event_for_analyzed_turn(tmp_path):
     assert payload["utterance_ids"] == [str(u1.id), str(u2.id)]
 
 
-async def test_publishes_turn_aggregated_event_for_skipped_turn(tmp_path):
+async def test_publishes_turn_aggregated_event_for_skipped_turn():
     """When a turn is skipped due to min_words, still publish the event
     (with analyzed=False) so the UI clears the shimmer on ALL cards in
     the turn — none are getting analysis."""
