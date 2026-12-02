@@ -9,11 +9,12 @@ regression here would mean the mic stream's utterances either get diarized
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
 
+from sophist.diarization.base import SpeakerSegment
 from sophist.diarization.speaker_registry import USER_LABEL, SpeakerRegistry
 from sophist.event_bus import Topics
 from sophist.orchestrator import CaptureOrchestrator
@@ -42,7 +43,7 @@ def _make_ctx() -> SimpleNamespace:
         transcriber=transcriber,
         embedder=embedder,
         turn_aggregator=turn_aggregator,
-        pipeline=MagicMock(),  # only asserted-on by `assert ctx.pipeline is not None`
+        pipeline=object(),
         metrics=None,
     )
 
@@ -53,45 +54,32 @@ def _silence_chunk_bytes(duration_s: float = 3.0, sample_rate: int = 16000) -> b
 
 
 @pytest.mark.asyncio
-async def test_mic_chunk_emits_user_label_and_mic_source():
+async def test_mic_chunk_tags_routes_and_seeds_the_user_speech():
     ctx = _make_ctx()
     orch = CaptureOrchestrator(ctx)  # type: ignore[arg-type]
 
     await orch._process_mic_chunk(_silence_chunk_bytes())
 
-    # The transcript.utterance bus payload should be tagged correctly.
-    publish_calls = ctx.bus.publish.await_args_list
-    transcript_calls = [c for c in publish_calls if c.args[0] == Topics.TRANSCRIPT_UTTERANCE]
-    assert len(transcript_calls) == 1, "Exactly one transcript event per mic chunk"
+    transcript_calls = [
+        call for call in ctx.bus.publish.await_args_list
+        if call.args[0] == Topics.TRANSCRIPT_UTTERANCE
+    ]
+    assert len(transcript_calls) == 1
     payload = transcript_calls[0].args[1]
     assert payload["speaker_label"] == USER_LABEL
     assert payload["source"] == "mic"
     assert payload["display_name"] == "You"
 
-
-@pytest.mark.asyncio
-async def test_mic_chunk_seeds_user_centroid():
-    ctx = _make_ctx()
-    orch = CaptureOrchestrator(ctx)  # type: ignore[arg-type]
-
-    await orch._process_mic_chunk(_silence_chunk_bytes())
-
-    # seed_user should have created the reserved centroid.
-    assert USER_LABEL in ctx.speaker_registry._centroids
-
-
-@pytest.mark.asyncio
-async def test_mic_chunk_routes_through_turn_aggregator():
-    ctx = _make_ctx()
-    orch = CaptureOrchestrator(ctx)  # type: ignore[arg-type]
-
-    await orch._process_mic_chunk(_silence_chunk_bytes())
-
-    assert ctx.turn_aggregator.add.await_count == 1
+    ctx.turn_aggregator.add.assert_awaited_once()
     utterance = ctx.turn_aggregator.add.await_args.args[0]
-    assert utterance.speaker_label == USER_LABEL
-    assert utterance.source == "mic"
-    assert utterance.display_name == "You"
+    assert str(utterance.id) == payload["id"]
+    assert utterance.text == payload["text"]
+    assert utterance.speaker_label == payload["speaker_label"]
+    assert utterance.source == payload["source"]
+    assert utterance.display_name == payload["display_name"]
+
+    echo = SpeakerSegment(speaker_label="loopback", start_seconds=0.0, end_seconds=3.0)
+    assert ctx.speaker_registry.resolve_segment(echo, ctx.embedder.embed.return_value) == USER_LABEL
 
 
 @pytest.mark.asyncio
